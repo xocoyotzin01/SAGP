@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>SADE - Consulta de Gasto 2026</title>
+    
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+    <nav class="navbar">
+        <div class="nav-brand">
+            <a href="../index.html" class="back-btn"><i class="fas fa-arrow-left"></i></a>
+            <span>PEF 2026 vs 2025</span>
+        </div>
+        <div class="nav-controls">
+            <button class="view-btn active" onclick="switchView('cards')" title="Vista Inteligente"><i class="fas fa-th-large"></i></button>
+            <button class="view-btn" onclick="switchView('table')" title="Base Completa"><i class="fas fa-table"></i></button>
+        </div>
+    </nav>
+
+    <div id="view-cards" class="main-container fade-in">
+        
+        <div class="search-hero">
+            <h1>Explorador de Gasto</h1>
+            
+            <div class="search-box">
+                <i class="fas fa-search search-icon"></i>
+                <input type="text" id="searchInput" placeholder="Buscar Ramo, Programa o Clave (ej. Salud, R12)...">
+            </div>
+
+            <div class="chips-container">
+                <div class="chips-scroll">
+                    <button class="chip" onclick="quickSearch('Salud')">🏥 Salud</button>
+                    <button class="chip" onclick="quickSearch('Seguridad')">🛡️ Seguridad</button>
+                    <button class="chip" onclick="quickSearch('Educación')">🎓 Educación</button>
+                    <button class="chip" onclick="quickSearch('Bienestar')">👵 Bienestar</button>
+                    <button class="chip" onclick="quickSearch('Agua')">💧 Agua</button>
+                    <button class="chip" onclick="quickSearch('Campo')">🌽 Campo</button>
+                    <button class="chip" onclick="quickSearch('Cultura')">🎭 Cultura</button>
+                </div>
+            </div>
+
+            <div class="mode-toggle">
+                <span>Ver variaciones en:</span>
+                <div class="switch-wrapper">
+                    <button id="btn-nom" class="active" onclick="setMode('nominal')">Nominal</button>
+                    <button id="btn-real" onclick="setMode('real')">Real</button>
+                </div>
+                <small id="inflacion-tag" class="hidden">Deflactor: 3.8%</small>
+            </div>
+        </div>
+
+        <div id="cards-grid" class="cards-grid">
+            </div>
+        
+        <div id="empty-state" class="empty-state">
+            <i class="fas fa-search-dollar"></i>
+            <p>Utiliza el buscador o selecciona un tema para ver las tarjetas de análisis.</p>
+        </div>
+
+    </div>
+
+    <div id="view-table" class="main-container hidden fade-in">
+        <div class="table-card">
+            <div class="table-header">
+                <h3>Base de Datos Completa</h3>
+                <button onclick="downloadExcel()" class="btn-download"><i class="fas fa-download"></i> Descargar</button>
+            </div>
+            <div class="table-responsive">
+                <table id="full-table">
+                    <thead>
+                        <tr>
+                            <th>ID SADE</th>
+                            <th>Ramo / Programa</th>
+                            <th>Monto 2026 (MDP)</th>
+                            <th>Var %</th>
+                            <th>Comp. (C/P/I)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="table-body">
+                        </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script src="data.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

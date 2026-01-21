@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>SADE: Convertidor Maestro (Reparación Automática)</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; padding: 20px; background: #f4f4f9; text-align: center; color: #333; }
+        .container { max-width: 700px; margin: 0 auto; background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        
+        .zone { 
+            border: 3px dashed #ccc; padding: 40px; margin: 20px 0; 
+            border-radius: 10px; transition: 0.3s; background: #fafafa; cursor: pointer;
+        }
+        .zone:hover, .zone.highlight { border-color: #0b231e; background: #e8f5e9; }
+        
+        .status-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 20px; }
+        .status-item { padding: 10px; border-radius: 6px; background: #eee; font-size: 0.85rem; font-weight: bold; color: #777; }
+        .status-item.ok { background: #d1e7dd; color: #0f5132; border: 1px solid #badbcc; }
+
+        .info-box { background: #cff4fc; padding: 15px; border-radius: 6px; color: #055160; margin-bottom: 20px; font-size: 0.9rem; display: none; }
+
+        button.main-btn { 
+            background: #0b231e; color: #d4c19c; border: none; padding: 15px 40px; 
+            font-size: 1.1rem; cursor: pointer; border-radius: 6px; width: 100%; 
+            transition: 0.2s; font-weight: bold; opacity: 0.5; pointer-events: none;
+        }
+        button.main-btn.active { opacity: 1; pointer-events: all; }
+        button.main-btn:hover { transform: translateY(-2px); box-shadow: 0 5px 10px rgba(0,0,0,0.2); }
+
+        #log { margin-top: 20px; text-align: left; font-family: monospace; font-size: 0.85rem; max-height: 200px; overflow-y: auto; background: #222; color: #0f0; padding: 10px; border-radius: 6px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🛠️ Reparador y Convertidor SADE</h1>
+        <p>Sube tus archivos tal cual los descargaste (CSV o Excel).</p>
+
+        <div class="status-grid">
+            <div id="st-2025" class="status-item">PEF 2025</div>
+            <div id="st-2026" class="status-item">PEF 2026</div>
+            <div id="st-def" class="status-item">Deflactor</div>
+        </div>
+
+        <div class="info-box" id="inflation-box">
+            📊 Inflación detectada: <strong id="inf-val">--</strong>
+        </div>
+
+        <div class="zone" id="drop-zone" onclick="document.getElementById('file-input').click()">
+            <p style="font-size: 1.1rem; margin-bottom: 5px;">📂 Arrastra los 3 archivos aquí</p>
+            <span style="color:#888; font-size: 0.85rem;">(Detecta y limpia encabezados automáticamente)</span>
+            <input type="file" id="file-input" multiple accept=".csv, .xls, .xlsx" style="display:none">
+        </div>
+
+        <button id="btn-process" class="main-btn" onclick="buildDatabase()">Generar data.js</button>
+        
+        <div id="log">Esperando archivos...</div>
+    </div>
+
+<script>
+    let rawData = { 2025: null, 2026: null, deflactor: null };
+    let metaInflacion = 0;
+
+    // --- Drag & Drop ---
+    const dropZone = document.getElementById('drop-zone');
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('highlight'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('highlight'); );
+    dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('highlight'); handleFiles(e.dataTransfer.files); });
+    document.getElementById('file-input').addEventListener('change', e => handleFiles(e.target.files));
+
+    function handleFiles(files) {
+        Array.from(files).forEach(file => {
+            const name = file.name.toLowerCase();
+            let type = '';
+            
+            if (name.includes('deflactor')) type = 'deflactor';
+            else if (name.includes('2025')) type = '2025';
+            else if (name.includes('2026')) type = '2026';
+            else { log(`⚠️ Ignorado: ${file.name} (No tiene 2025, 2026 o deflactor en el nombre)`); return; }
+
+            log(`🔄 Procesando ${file.name}...`);
+
+            if (name.endsWith('.xls') || name.endsWith('.xlsx')) {
+                readExcel(file, type);
+            } else {
+                readCSV(file, type);
+            }
+        });
+    }
+
+    // --- Lector Inteligente de CSV (Limpia cabeceras basura) ---
+    function readCSV(file, type) {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            const text = e.target.result;
+            const lines = text.split(/\r\n|\n/);
+            
+            // BUSCADOR DE CABECERA: Busca la línea que empiece con "R;" o "R,"
+            let headerIndex = -1;
+            for(let i=0; i<lines.length && i<20; i++) { // Busca en las primeras 20 lineas
+                const l = lines[i].trim();
+                // Tu archivo empieza con "R;Ramo;..."
+                if(l.startsWith('R;') || l.startsWith('R,') || l.startsWith('"R";')) {
+                    headerIndex = i;
+                    break;
+                }
+            }
+
+            if (headerIndex === -1) {
+                log(`❌ Error en ${type}: No encontré la columna 'R' o 'Ramo'. Revisa el archivo.`);
+                return;
+            }
+
+            // Cortar la basura del inicio
+            const cleanContent = lines.slice(headerIndex).join('\n');
+            
+            Papa.parse(cleanContent, {
+                header: true,
+                skipEmptyLines: true,
+                complete: (results) => {
+                    rawData[type] = results.data;
+                    markSuccess(type);
+                    log(`✅ ${type.toUpperCase()} Cargado: ${results.data.length} filas (Cabecera detectada en línea ${headerIndex+1})`);
+                }
+            });
+        };
+        // Usamos ISO-8859-1 para respetar tildes y ñ en archivos de Excel viejos
+        reader.readAsText(file, 'ISO-8859-1'); 
+    }
+
+    // --- Lector de Excel ---
+    function readExcel(file, type) {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            try {
+                const workbook = XLSX.read(e.target.result, {type: 'array'});
+                const sheet = workbook.Sheets[workbook.SheetNames[0]];
+                const json = XLSX.utils.sheet_to_json(sheet);
+                rawData[type] = json;
+                markSuccess(type);
+                
+                if(type === 'deflactor') calcInflation(json);
+                else log(`✅ ${type.toUpperCase()} Cargado desde Excel`);
+            } catch(err) {
+                log(`❌ Error leyendo Excel: ${err.message}`);
+            }
+        };
+        reader.readAsArrayBuffer(file);
+    }
+
+    function markSuccess(type) {
+        const id = type === 'deflactor' ? 'st-def' : `st-${type}`;
+        document.getElementById(id).classList.add('ok');
+        document.getElementById(id).innerText = type === 'deflactor' ? 'DEFLACTOR OK' : `PEF ${type} OK`;
+        checkReady();
+    }
+
+    function calcInflation(data) {
+        // Normalizar claves para buscar año e indice sin importar mayúsculas
+        const clean = data.map(row => {
+            const r = {};
+            Object.keys(row).forEach(k => r[k.toLowerCase().trim()] = row[k]);
+            return r;
+        });
+
+        const r25 = clean.find(x => x.año == 2025 || x.year == 2025);
+        const r26 = clean.find(x => x.año == 2026 || x.year == 2026);
+
+        if(r25 && r26) {
+            // Buscar columna indice, index o deflactor
+            const v25 = parseFloat(r25.indice || r25.index || r25.deflactor);
+            const v26 = parseFloat(r26.indice || r26.index || r26.deflactor);
+            
+            if(v25 && v26) {
+                metaInflacion = ((v26/v25) - 1) * 100;
+                document.getElementById('inflation-box').style.display = 'block';
+                document.getElementById('inf-val').innerText = `${metaInflacion.toFixed(4)}% (Automático)`;
+                log(`📈 Inflación calculada: ${metaInflacion.toFixed(4)}%`);
+            }
+        }
+    }
+
+    function checkReady() {
+        if(rawData['2025'] && rawData['2026']) {
+            document.getElementById('btn-process').classList.add('active');
+        }
+    }
+
+    // --- Generación de Base de Datos ---
+    function buildDatabase() {
+        log("⚙️ Construyendo árbol de datos...");
+        
+        let map = new Map();
+
+        // Función para limpiar números mexicanos (1.234.567,89 o 1.234.567)
+        function parseMoney(val) {
+            if(!val) return 0;
+            if(typeof val === 'number') return val;
+            // Eliminar puntos de miles
+            let clean = val.toString().replace(/\./g, '');
+            // Reemplazar coma decimal por punto (si existe)
+            clean = clean.replace(',', '.');
+            return parseFloat(clean) || 0;
+        }
+
+        ['2025', '2026'].forEach(year => {
+            rawData[year].forEach(row => {
+                // Mapeo flexible de columnas (por si cambian un poco)
+                const pp = row['PP'] || row['Programa Presupuestario'];
+                if(!pp) return; // Si no hay clave PP, saltar
+
+                const ramoId = row['R'] || row['RAMO'];
+                const ramoNom = row['Ramo'] || row['DESC_RAMO'];
+                
+                // Generar ID único compuesto
+                const id = `${ramoId}-${pp}`;
+
+                if(!map.has(id)) {
+                    map.set(id, {
+                        id: id,
+                        clave: pp,
+                        nombre: row['Programa Presupuestario'] || row['PP'], // Nombre largo
+                        ramo_id: ramoId,
+                        ramo_nom: ramoNom,
+                        // Jerarquía para breadcrumbs
+                        path: `${row['Finalidad']} > ${row['Función']} > ${row['Subfunción']}`,
+                        v25: 0,
+                        v26: 0,
+                        urs: new Set()
+                    });
+                }
+
+                // Sumar montos
+                const montoStr = row['Gasto Total'] || row['Gasto Total                  A+B+C'];
+                const monto = parseMoney(montoStr);
+                
+                const item = map.get(id);
+                if(year === '2025') item.v25 += monto;
+                if(year === '2026') item.v26 += monto;
+
+                // Agregar Unidad Responsable
+                const ur = row['UR'] || row['Unidad Responsable'];
+                const urNom = row['DESC_UR'] || row['Unidad Responsable']; // A veces el nombre está en la misma columna UR o separado
+                if(ur) item.urs.add(`${ur}`);
+            });
+        });
+
+        // Convertir Map a Array y ordenar
+        const items = Array.from(map.values()).map(x => ({
+            ...x,
+            urs: Array.from(x.urs) // Set a Array
+        })).sort((a,b) => b.v26 - a.v26); // Ordenar por presupuesto 2026 (Mayor a menor)
+
+        // Crear objeto final
+        const finalObj = {
+            meta: {
+                fecha: new Date().toLocaleDateString(),
+                inflacion: metaInflacion
+            },
+            items: items
+        };
+
+        // Descargar
+        const json = JSON.stringify(finalObj);
+        const blob = new Blob(["const SADE_DATA = " + json + ";"], {type: "text/javascript"});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = "data.js";
+        a.click();
+        
+        log(`✨ ¡ÉXITO! data.js generado con ${items.length} programas.`);
+    }
+
+    function log(msg) {
+        const div = document.getElementById('log');
+        div.innerHTML = `> ${msg}<br>` + div.innerHTML;
+    }
+</script>
+</body>
+</html>

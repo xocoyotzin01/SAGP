@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>SADE Admin - Jerárquico 7 Niveles</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        body { font-family: sans-serif; padding: 20px; background: #f4f6f8; max-width: 900px; margin: 0 auto; color:#333; }
+        .card { background: white; padding: 25px; border-radius: 8px; margin-bottom: 20px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        button { background: #0b231e; color: #d4c19c; border: none; padding: 12px; width: 100%; font-weight: bold; cursor: pointer; border-radius: 5px; margin-top: 10px; }
+        input { width: 100%; padding: 8px; margin: 5px 0; }
+        textarea { width: 100%; height: 200px; background: #222; color: #0f0; font-family: monospace; padding: 10px; }
+        .row { display: flex; gap: 20px; } .col { flex: 1; }
+        label { font-weight: bold; color: #0b231e; }
+    </style>
+</head>
+<body>
+    <h1>⚙️ Generador Jerárquico (7 Niveles)</h1>
+    <p>Estructura: Ramo > Fin > Fun > Subfun > AI > Programa > UR</p>
+    
+    <div class="card">
+        <div class="row">
+            <div class="col"><label>PEF 2026 (Actual)</label><input type="file" id="fC"></div>
+            <div class="col"><label>PEF 2025 (Anterior)</label><input type="file" id="fP"></div>
+        </div>
+        <label>Deflactor (Opcional)</label><input type="file" id="fD">
+        <button onclick="run()">🚀 GENERAR CÓDIGO ÁRBOL</button>
+    </div>
+
+    <div class="card"><textarea id="out"></textarea><button onclick="copy()">Copiar</button></div>
+
+    <script>
+        let tree = {}, deflactores = {};
+
+        async function run() {
+            tree = {}; deflactores = {};
+            try {
+                const fC = document.getElementById('fC').files[0];
+                const fP = document.getElementById('fP').files[0];
+                const fD = document.getElementById('fD').files[0];
+                
+                let inf = 0;
+                if(fD) {
+                    await loadDef(fD);
+                    if(deflactores[2026] && deflactores[2025]) inf = ((deflactores[2026]/deflactores[2025])-1)*100;
+                }
+
+                if(!fC) throw new Error("Falta archivo 2026");
+                if(fP) await processFile(fP, 'v_ant');
+                await processFile(fC, 'v');
+
+                // Aplanar árbol para exportar
+                let items = Object.values(tree).filter(n => n.v > 0 || n.v_ant > 0);
+                
+                // Ordenar por ID jerárquico para mantener el orden visual
+                items.sort((a,b) => a.sortKey.localeCompare(b.sortKey));
+
+                const json = { meta: {anio: 2026, anio_ant: 2025, inflacion: parseFloat(inf.toFixed(4))}, items };
+                document.getElementById('out').value = `const datosGasto = ${JSON.stringify(json)};`;
+                alert(`¡Éxito! ${items.length} nodos generados.`);
+
+            } catch(e) { console.error(e); alert("Error: "+e.message); }
+        }
+
+        async function processFile(file, field) {
+            return new Promise(r => {
+                const rd = new FileReader();
+                rd.onload = e => {
+                    const wb = XLSX.read(e.target.result, {type:'array'});
+                    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1});
+                    
+                    // Mapa de columnas
+                    let m = {}, hIdx = -1;
+                    for(let i=0; i<50; i++) {
+                        const s = (rows[i]||[]).join(' ').toLowerCase();
+                        if(s.includes('ramo') && s.includes('total')) {
+                            hIdx = i;
+                            rows[i].forEach((c,k) => {
+                                if(!c) return;
+                                const t = c.toString().toLowerCase().trim();
+                                if(t==='r'||t==='ramo') m.R=k;
+                                if(t==='f'||t==='finalidad') m.F=k;
+                                if(t==='fn'||t==='fun'||(t.includes('unc')&&!t.includes('sub'))) m.FN=k;
+                                if(t==='sf'||t.includes('sub')) m.SF=k;
+                                if(t==='ai'||t.includes('actividad')) m.AI=k;
+                                if(t==='pp'||t==='programa presupuestario') m.PP=k;
+                                if(t==='ur'||t==='unidad') m.UR=k;
+                                
+                                // Buscamos descripciones (columna siguiente a la clave)
+                                if(m.R!==undefined && !m.R_D) m.R_D = m.R + 1;
+                                if(m.F!==undefined && !m.F_D) m.F_D = m.F + 1;
+                                if(m.FN!==undefined && !m.FN_D) m.FN_D = m.FN + 1;
+                                if(m.SF!==undefined && !m.SF_D) m.SF_D = m.SF + 1;
+                                if(m.AI!==undefined && !m.AI_D) m.AI_D = m.AI + 1;
+                                if(m.PP!==undefined && !m.PP_D) m.PP_D = m.PP + 1;
+                                if(m.UR!==undefined && !m.UR_D) m.UR_D = m.UR + 1;
+
+                                if(t.includes('total')) m.Tot=k;
+                                // Desglose económico para botón Económico
+                                if(t.includes('personales')) m.k1=k;
+                                if(t.includes('inversión')) m.k6=k;
+                            });
+                            break;
+                        }
+                    }
+
+                    if(hIdx===-1) return r();
+
+                    for(let i=hIdx+1; i<rows.length; i++) {
+                        const row = rows[i];
+                        if(!row || !row[m.R]) continue;
+
+                        const Tot = cleanNum(row[m.Tot]);
+                        if(Tot === 0 && field === 'v') continue;
+
+                        // Desglose Económico (Solo se guarda en el Nivel 7 o último nivel)
+                        const eco = { 
+                            k1000: cleanNum(row[m.k1]), 
+                            k6000: cleanNum(row[m.k6]),
+                            ot: Tot - (cleanNum(row[m.k1]) + cleanNum(row[m.k6]))
+                        };
+
+                        // --- CONSTRUCCIÓN DEL ÁRBOL 7 NIVELES ---
+                        
+                        // 1. RAMO
+                        const c1 = pad(row[m.R]); const d1 = getDesc(row, m.R);
+                        const id1 = `R${c1}`;
+                        addNode(1, id1, c1, d1, null, Tot, field, {r:c1});
+
+                        // 2. FINALIDAD
+                        if(m.F!==undefined) {
+                            const c2 = val(row[m.F]); const d2 = getDesc(row, m.F);
+                            const id2 = `${id1}-F${c2}`;
+                            addNode(2, id2, c2, d2, id1, Tot, field, {r:c1, f:c2});
+                            
+                            // 3. FUNCIÓN
+                            if(m.FN!==undefined) {
+                                const c3 = val(row[m.FN]); const d3 = getDesc(row, m.FN);
+                                const id3 = `${id2}-FN${c3}`;
+                                addNode(3, id3, c3, d3, id2, Tot, field, {r:c1, fn:c3});
+
+                                // 4. SUBFUNCIÓN
+                                if(m.SF!==undefined) {
+                                    const c4 = val(row[m.SF]); const d4 = getDesc(row, m.SF);
+                                    const id4 = `${id3}-SF${c4}`;
+                                    addNode(4, id4, c4, d4, id3, Tot, field, {r:c1, sf:c4});
+
+                                    // 5. ACTIVIDAD INSTITUCIONAL
+                                    if(m.AI!==undefined) {
+                                        const c5 = val(row[m.AI]); const d5 = getDesc(row, m.AI);
+                                        const id5 = `${id4}-AI${c5}`;
+                                        addNode(5, id5, c5, d5, id4, Tot, field, {r:c1, ai:c5});
+
+                                        // 6. PROGRAMA PRESUPUESTARIO
+                                        if(m.PP!==undefined) {
+                                            const c6 = val(row[m.PP]); const d6 = getDesc(row, m.PP);
+                                            const id6 = `${id5}-PP${c6}`;
+                                            addNode(6, id6, c6, d6, id5, Tot, field, {r:c1, pp:c6});
+
+                                            // 7. UNIDAD RESPONSABLE
+                                            if(m.UR!==undefined) {
+                                                const c7 = val(row[m.UR]); const d7 = getDesc(row, m.UR);
+                                                const id7 = `${id6}-UR${c7}`;
+                                                addNode(7, id7, c7, d7, id6, Tot, field, {r:c1, ur:c7}, eco);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    r();
+                };
+                rd.readAsArrayBuffer(file);
+            });
+        }
+
+        function addNode(lvl, id, code, name, parent, val, field, keys, eco) {
+            if(!code) return;
+            if(!tree[id]) {
+                tree[id] = {
+                    id: id, lvl: lvl, code: code, n: name || code, parent: parent,
+                    v: 0, v_ant: 0, sortKey: id, keys: keys, eco: {k1000:0, k6000:0, ot:0}
+                };
+            }
+            tree[id][field] += val;
+            if(field==='v' && name) tree[id].n = name; // Preferir nombre actual
+            // Acumular económico hacia arriba
+            if(eco) {
+                tree[id].eco.k1000 += eco.k1000;
+                tree[id].eco.k6000 += eco.k6000;
+                tree[id].eco.ot += eco.ot;
+            }
+        }
+
+        function getDesc(row, idx) { return (row[idx+1] && isNaN(row[idx+1])) ? row[idx+1] : 'Sin descripción'; }
+        async function loadDef(f){return new Promise(r=>{const rd=new FileReader();rd.onload=e=>{const w=XLSX.read(e.target.result,{type:'array'});XLSX.utils.sheet_to_json(w.Sheets[w.SheetNames[0]]).forEach(x=>{const y=x['Año']||x['Year'],v=x['Indice']||x['Deflactor'];if(y&&v)deflactores[y]=v});r()};rd.readAsArrayBuffer(f)})}
+        function cleanNum(v){if(!v)return 0;let s=v.toString();if(s.includes('.')&&(s.match(/\./g)||[]).length>1)s=s.replace(/\./g,'').replace(',','.');else s=s.replace(/,/g,'');return parseFloat(s)||0;}
+        function pad(n){return(n||'0').toString().padStart(2,'0')}
+        function val(v){return(v||'').toString().trim()}
+        function copy(){document.getElementById('out').select();document.execCommand('copy');alert("Copiado")}
+    </script>
+</body>
+</html>
